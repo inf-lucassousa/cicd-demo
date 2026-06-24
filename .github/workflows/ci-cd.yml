@@ -1,0 +1,68 @@
+name: CI/CD
+
+# Quando o pipeline roda: a cada push na main e em cada Pull Request
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  # ===== ETAPA 1: CI (qualidade + testes) =====
+  test:
+    name: Lint e Testes
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout do codigo
+        uses: actions/checkout@v4
+
+      - name: Configura Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Instala dependencias
+        run: pip install -r requirements.txt
+
+      - name: Lint (ruff)
+        run: ruff check .
+
+      - name: Testes (pytest)
+        run: pytest -v
+
+  # ===== ETAPA 2: CD (build + publish da imagem) =====
+  build-and-push:
+    name: Build e Push da imagem
+    runs-on: ubuntu-latest
+    needs: test                              # so roda se os testes passarem
+    if: github.event_name == 'push'          # nao publica em PR, so quando entra na main
+    permissions:
+      contents: read
+      packages: write                        # necessario para publicar no GHCR
+    steps:
+      - name: Checkout do codigo
+        uses: actions/checkout@v4
+
+      - name: Login no GitHub Container Registry
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Gera tags da imagem
+        id: meta
+        uses: docker/metadata-action@v5
+        with:
+          images: ghcr.io/${{ github.repository }}
+          tags: |
+            type=sha          # tag pelo commit (rastreabilidade)
+            type=raw,value=latest
+
+      - name: Build e push
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          push: true
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
